@@ -116,6 +116,45 @@ test_that("the y-axis can be logarithmic", {
   )
 })
 
+test_that("the logarithmic part of the y-axis is shaded across the whole x-axis", {
+  shading_of <- function(p) {
+    built <- ggplot2::ggplot_build(p)
+    built$data[[which(geoms_of(p) == "GeomRect")]]
+  }
+
+  linear <- plot_of(log_yaxis = TRUE)
+  expect_equal(sum(geoms_of(linear) == "GeomRect"), 1L)
+  expect_no_warning(shading <- shading_of(linear))
+  expect_equal(as.numeric(shading$xmin), 0)
+  expect_equal(as.numeric(shading$xmax), 1)
+
+  # Odds ratios far above 100 on a logarithmic x-axis
+  log_x <- plot_of(
+    estimate = log(500),
+    stderr = 0.3,
+    type = "logreg",
+    trans = "exp",
+    log_yaxis = TRUE
+  )
+  expect_equal(sum(geoms_of(log_x) == "GeomRect"), 1L)
+  expect_no_warning(shading <- shading_of(log_x))
+  expect_equal(as.numeric(shading$xmin), 0)
+  expect_equal(as.numeric(shading$xmax), 1)
+})
+
+test_that("a logarithmic y-axis works when the cutoff is close to the p-limit", {
+  # No power of ten fits between the p-limit and the cutoff, which used to
+  # fail with "wrong sign in 'by' argument"
+  expect_s3_class(
+    plot_of(log_yaxis = TRUE, plot_p_limit = 0.02, alternative = "one_sided"),
+    "ggplot"
+  )
+  expect_s3_class(
+    plot_of(log_yaxis = TRUE, plot_p_limit = 0.06, cut_logyaxis = 0.15),
+    "ggplot"
+  )
+})
+
 test_that("the x-axis is logarithmic for exp and can be forced", {
   default <- plot_of(trans = "exp", type = "logreg")
   linear <- plot_of(trans = "exp", type = "logreg", x_scale = "linear")
@@ -145,6 +184,11 @@ test_that("estimates are shown in separate panels unless together", {
   expect_s3_class(together$facet, "FacetNull")
   expect_equal(nrow(ggplot2::ggplot_build(separate)$layout$layout), 3)
   expect_equal(nrow(ggplot2::ggplot_build(together)$layout$layout), 1)
+
+  # Densities get a free y-axis per panel, the other plot types share it
+  densities <- do.call(plot_of, c(args, list(together = FALSE, plot_type = "pdf")))
+  expect_identical(separate$facet$params$free, list(x = TRUE, y = FALSE))
+  expect_identical(densities$facet$params$free, list(x = TRUE, y = TRUE))
 })
 
 test_that("nrow and ncol control the layout of the panels", {
@@ -342,4 +386,106 @@ test_that("null values are placed correctly on a logarithmic x-axis", {
   vline <- ggplot2::ggplot_build(p)$data[[which(geoms_of(p) == "GeomVline")]]
 
   expect_equal(vline$xintercept, log(3))
+})
+
+test_that("a logarithmic x-axis requires positive values", {
+  expect_error(plot_of(x_scale = "logarithm"), "only show positive values")
+  expect_error(
+    plot_of(estimate = 2, x_scale = "logarithm", xlim = c(-1, 3)),
+    "only show positive values"
+  )
+  # Without a plot, the data are returned as usual
+  expect_no_error(cd(estimate = 0.5, stderr = 0.2, type = "general_z", x_scale = "logarithm"))
+})
+
+test_that("null values are placed correctly for odds ratios", {
+  p <- plot_of(estimate = log(2), stderr = 0.3, type = "logreg", trans = "exp", null_values = log(1.5))
+  vline <- ggplot2::ggplot_build(p)$data[[which(geoms_of(p) == "GeomVline")]]
+
+  # The x-axis is on the log scale of the odds ratio
+  expect_equal(vline$xintercept, log(1.5))
+
+  expect_message(
+    plot_of(estimate = log(2), stderr = 0.3, type = "logreg", trans = "exp", null_values = log(100), xlim = log(c(1, 4))),
+    "outside of the specified x-axis range"
+  )
+})
+
+test_that("confidence levels beyond the p-value limit are not labelled", {
+  label_rows <- function(p) {
+    nrow(ggplot2::ggplot_build(p)$data[[which(geoms_of(p) == "GeomLabel")]])
+  }
+
+  # The p-value of the 99.99% level is below the default limit of 0.001
+  expect_equal(
+    label_rows(plot_of(conf_level = c(0.9999, 0.95))),
+    label_rows(plot_of(conf_level = 0.95))
+  )
+})
+
+test_that("magnify_trans() is continuous and invertible above 1", {
+  for (rev in c(FALSE, TRUE)) {
+    mt <- magnify_trans(rev = rev)
+    x <- c(0.001, 0.05, 0.5, 1, 1.05)
+    tx <- mt$transform(x)
+    expect_equal(mt$inverse(tx), x, tolerance = 1e-10)
+    expect_true(all(diff(tx) * (if (rev) -1 else 1) > 0))
+  }
+})
+
+test_that("s-value plots handle plot_p_limit = 0 without crashing", {
+  p <- plot_of(plot_type = "s_val", null_values = 10, plot_p_limit = 0)
+  expect_s3_class(p, "ggplot")
+  expect_no_error(ggplot2::ggplot_build(p))
+})
+
+test_that("confidence labels match x_scale regardless of trans", {
+  label_x <- function(p) {
+    built <- ggplot2::ggplot_build(p)
+    as.numeric(built$data[[which(geoms_of(p) == "GeomLabel")]]$x)
+  }
+
+  # Panel NPC coordinates I(0) place labels at the left edge without warnings
+  # on both logarithmic and linear x-axes
+  p_log <- plot_of(estimate = 4, n = 20, type = "var", x_scale = "logarithm", conf_level = 0.95)
+  expect_no_warning(x_log <- label_x(p_log))
+  expect_equal(x_log, 0)
+
+  p_lin <- plot_of(
+    estimate = log(5),
+    stderr = 0.2,
+    type = "logreg",
+    trans = "exp",
+    x_scale = "linear",
+    conf_level = 0.95
+  )
+  expect_no_warning(x_lin <- label_x(p_lin))
+  expect_equal(x_lin, 0)
+})
+
+test_that("one-sided curves plotted together with same_color = TRUE respect col", {
+  p <- plot_of(
+    estimate = c(0, 1),
+    stderr = c(1, 1),
+    alternative = "one_sided",
+    together = TRUE,
+    same_color = TRUE,
+    col = "red"
+  )
+  built <- ggplot2::ggplot_build(p)$data[[1]]
+  expect_equal(unique(built$colour), "red")
+})
+
+test_that("faceted plots without explicit xlim use free x-axes per panel", {
+  p <- plot_of(
+    estimate = c(0, 100),
+    stderr = c(1, 1),
+    together = FALSE
+  )
+  built <- ggplot2::ggplot_build(p)
+  r1 <- built$layout$panel_params[[1]]$x.range
+  r2 <- built$layout$panel_params[[2]]$x.range
+
+  expect_lt(r1[2], 10)
+  expect_gt(r2[1], 90)
 })

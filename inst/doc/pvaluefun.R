@@ -7,13 +7,6 @@ knitr::opts_chunk$set(
 ## ----load_package, message = FALSE, warning = FALSE, echo = TRUE, eval = TRUE----
 library(pvaluefunctions)
 
-## ----source_github, message = FALSE, warning = FALSE, echo = FALSE, eval = FALSE----
-# library(devtools)
-# 
-# # Load function
-# source_url("https://raw.githubusercontent.com/DInfanger/pvaluefunctions/master/R/confidence_distributions.R")
-# 
-
 ## ----ttest, message = FALSE, warning = FALSE, fig.width = 9, fig.height = 7, out.width = "80%", fig.align='center', dev = "png", dpi = 200----
 #-----------------------------------------------------------------------------
 # T-Test
@@ -217,7 +210,7 @@ res <- conf_dist(
   # , est_names = c("")
   , conf_level = c(0.95, 0.90, 0.80)
   , null_values = c(0.5)
-  , trans = "exp"
+  , trans = "identity"
   , alternative = "two_sided"
   , log_yaxis = FALSE
   , cut_logyaxis = 0.05
@@ -325,7 +318,7 @@ res <- conf_dist(
 ## ----variance_plot, message = FALSE, warning = FALSE, fig.width = 9, fig.height = 7, out.width = "80%", fig.align='center', eval = TRUE, echo = TRUE, dev = "png", dpi = 200----
 # Add vertical lines at the point estimates (mode, median, mean)
 
-res$plot + ggplot2::geom_vline(xintercept = as.numeric(res$point_est[1, 1:3]), linetype = 2, size = 1)
+res$plot + ggplot2::geom_vline(xintercept = as.numeric(res$point_est[1, 1:3]), linetype = 2, linewidth = 1)
 
 ## ----rse_pval, message = FALSE, warning = FALSE, fig.width = 9, fig.height = 7, out.width = "80%", fig.align='center', dev = "png", dpi = 200----
 # Define the transformation function and its inverse for the relative survival effect

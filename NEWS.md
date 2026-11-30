@@ -1,5 +1,54 @@
 ## NEWS and changes for the pvaluefunctions package
 
+1.8.0
+-------------
+
+Bug fixes
+
+  * Point estimates for types based on the t- and normal distribution: the median is now exactly the estimate. Previously it was read off a coarse grid and could be far off, especially for small degrees of freedom. The mean is `NA` for `df <= 1` because it does not exist.
+  * The shaded logarithmic part of the y-axis (`log_yaxis = TRUE`) now spans the whole logarithmic x-axis. Previously it stopped at x = 100.
+  * The warnings for the approximations of Spearman's and Kendall's correlation now also apply to negative estimates.
+  * Variances: the mean of the confidence distribution is now `NA` for `n <= 3` because it does not exist. Previously it was `Inf` for `n = 3` and a meaningless finite value for `n = 2`.
+  * Differences of proportions: null values close to the estimated difference (inside the gap left by the continuity correction) no longer fail with "f() values at end points not of opposite sign". Their counternull is `NA`.
+  * A logarithmic y-axis (`log_yaxis = TRUE`) no longer fails with "wrong sign in 'by' argument" if `plot_p_limit` is close to `cut_logyaxis` (e.g. one-sided with `plot_p_limit = 0.02`).
+  * Pearson's correlation coefficient: the exact confidence distribution no longer exceeds 1 because of integration error close to r = 1. This gave negative *p*-values, `NaN` s-values and the warning "NaNs produced".
+  * Pearson's correlation coefficient: very narrow distributions (large `n` and estimates close to -1 or 1, e.g. `estimate = 0.99` with `n = 500`) no longer fail with "f() values at end points not of opposite sign". The numerical integration missed the peak of the density.
+  * The mean of the confidence distribution is now correct for narrow distributions of Spearman's and Kendall's correlation and of proportions. Previously, the numerical integration could miss the peak of the density and returned 0 (e.g. `type = "prop"` with `n = 1e6`).
+  * Proportions of exactly 0 or 1 (`type = "prop"`) no longer give `NaN` *p*-values and s-values. Their mean now includes the probability mass at the boundary.
+  * Differences of proportions with 0 or `n` successes no longer give the warning "NaNs produced".
+  * Pearson's correlation coefficient: confidence limits, counternulls, median and mode are now found with a much smaller tolerance. Previously they could be noticeably off for narrow distributions (e.g. `estimate = 0.99` with `n = 500`: the tail probabilities at the limits of the 95% interval were 0.027 and 0.976 instead of 0.025 and 0.975).
+  * Spearman's and Kendall's correlation and proportions: the median is now exactly the estimate. Previously it was read off the grid.
+  * Proportions: the counternull is now computed exactly. Previously it was read off the grid and was inaccurate for small `n_values`.
+  * Pearson's correlation coefficient: numerical integration now uses `abs.tol = 0` and `rel.tol = 1e-10`, counternulls are solved on the log-probability scale, the grid CDF is integrated incrementally from both tails, and `mode_fun()` searches the full `[-1, 1]` interval. This fixes severe tail inaccuracies for extreme counternulls, upper-tail cancellation (`p_two = 0`, `s_val = Inf`), and failures when `|estimate| > 0.99999`.
+  * Extreme tail cancellation in `p_two`, `p_one` and `s_val` is eliminated across all distribution types by computing tail probabilities directly from the smaller tail rather than via `1 - 2 * abs(cdf - 0.5)`.
+  * Variances: counternulls for extreme null values are now computed on the log-probability scale so they no longer overflow to `Inf` or underflow to `0`.
+  * Heavy-tailed and narrow distributions (small `df` for *t*-based types, small `n` for variances, and narrow correlation distributions) now use a logit-uniform probability grid mapped through the quantile function so plots and AUCC remain accurate instead of starving the bulk.
+  * AUCC is now `NA` when it does not exist (`df <= 1` for *t*-based types and `n <= 3` for variances), and `p_above_null` includes or linearly interpolates the null value so the split is exact (including inside the continuity-correction gap of `propdiff`).
+  * Decreasing transformations (e.g. `100 * (1 - exp(x))`) now return ordered confidence limits (`lwr <= upr`) in `conf_frame`.
+  * Boundary proportions (`estimate = 0` or `1` for `prop`, or degenerate boundary branches for `propdiff`) now return `NA` for the counternull because no opposite-side value shares the null's *p*-value.
+  * `wilson_cicc()` now uses the proportion consistent with the rounded success count inside the square root, and `propdiff` with `n_values = 2` now spans both endpoints.
+  * For `plot_type = "p_val"`, `p_one` and `s_val` are now masked on the exact same rows as `values` and `p_two` (`p_two < p_cutoff`).
+  * Plotting fixes: `plot_type = "s_val"` no longer crashes when `plot_p_limit = 0`, `magnify_trans()` is now continuous and invertible above 1 for `inverted = FALSE`, confidence level labels now follow `x_scale` rather than `trans`, `alternative = "one_sided"` with `together = TRUE` and `same_color = TRUE` now respects `col`, one-sided Pearson curves now split colors at the median rather than the estimate, and faceted plots (`together = FALSE`) without an explicit `xlim` now preserve per-panel free x-axes and per-panel null-line filtering.
+  * Input validation now rejects non-integer `n_values`, `cut_logyaxis` values that round to `0` at 10 decimal places when `log_yaxis = TRUE`, empty `est_names` for `propdiff`, and gives a clear error when `n` is omitted for `propdiff`.
+
+Changes
+
+  * `conf_dist()` now returns its results invisibly. The plot is still printed if `plot = TRUE`, but calling `conf_dist()` without assigning the result no longer prints all data frames to the console.
+  * With `plot = FALSE`, the plot is no longer built in the background. As a consequence, the message about null values outside of the x-axis range only appears if a plot is created.
+
+Documentation
+
+  * The help page of `conf_dist()` now lists all returned elements. `aucc_frame` is always returned, not only if `plot = TRUE`.
+  * The dependencies listed in the README and the vignette are up to date.
+  * The help page of `conf_dist()` now states that the exact distribution is used for Pearson's correlation coefficient.
+  * Fixed the inverted description of `same_color` in the help page and vignette, updated `trans` and `point_est` descriptions, fixed typos and a deprecated `size` aesthetic in the vignette, updated `README.md`, and fixed a minor punctuation typo in `DESCRIPTION`.
+
+Internal changes
+
+  * The plotting code of `conf_dist()` is now in a separate internal function.
+  * `devtools` was removed from the suggested packages.
+  * Generated vignette files and IDE workspace files are excluded from the package build.
+
 1.7.0
 -------------
 

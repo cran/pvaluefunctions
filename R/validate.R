@@ -215,6 +215,12 @@ validate_args <- function(
   check_flag(plot, call = call)
 
   check_number(n_values, lower = 2, call = call)
+  if (n_values != round(n_values)) {
+    cli::cli_abort(
+      "{.arg n_values} must be a whole number >= 2.",
+      call = call
+    )
+  }
   check_number(
     plot_p_limit,
     lower = 0,
@@ -233,9 +239,17 @@ validate_args <- function(
   check_count(ncol, call = call)
 
   plot_p_limit <- round(plot_p_limit, 10)
+  cut_logyaxis <- round(cut_logyaxis, 10)
 
   if (plot_p_limit == 0 && isTRUE(log_yaxis)) {
     cli::cli_abort("Cannot plot 0 on logarithmic axis.", call = call)
+  }
+
+  if (cut_logyaxis == 0 && isTRUE(log_yaxis)) {
+    cli::cli_abort(
+      "{.arg cut_logyaxis} is too small (rounds to 0 at 10 decimal places) for a logarithmic y-axis.",
+      call = call
+    )
   }
 
   if (plot_p_limit >= 0.5 && alternative %in% "one_sided") {
@@ -251,7 +265,10 @@ validate_args <- function(
     # Levels that are too low for the type of the alternative are dropped
     # in conf_dist(); levels of 1 or more can never be valid.
     if (any(conf_level >= 1)) {
-      cli::cli_abort("All confidence levels must lie between 0 and 1.", call = call)
+      cli::cli_abort(
+        "All confidence levels must lie between 0 and 1.",
+        call = call
+      )
     }
   }
 
@@ -310,6 +327,13 @@ validate_args <- function(
   if (type %in% c("pearson", "spearman", "kendall", "prop") && is.null(n)) {
     cli::cli_abort(
       "Please provide the sample size for correlations and proportions.",
+      call = call
+    )
+  }
+
+  if (type %in% "propdiff" && is.null(n)) {
+    cli::cli_abort(
+      "Please provide exactly two estimates and two sample sizes (n) for a difference in proportions.",
       call = call
     )
   }
@@ -416,7 +440,7 @@ validate_args <- function(
     )
   }
 
-  if (type %in% "propdiff" && !is.null(est_names) && (length(est_names) > 1L)) {
+  if (type %in% "propdiff" && !is.null(est_names) && (length(est_names) != 1L)) {
     cli::cli_abort(
       "Provide only one estimate name for a proportion difference.",
       call = call
@@ -476,7 +500,9 @@ validate_args <- function(
     )
   }
 
-  if (type %in% c("prop", "propdiff") && (any(estimate < 0) || any(estimate > 1))) {
+  if (
+    type %in% c("prop", "propdiff") && (any(estimate < 0) || any(estimate > 1))
+  ) {
     cli::cli_abort(
       "Please provide proportion estimates as decimals between 0 and 1.",
       call = call
@@ -490,18 +516,27 @@ validate_args <- function(
     )
   }
 
-  if (
-    type %in%
-      "propdiff" &&
-      (((estimate[1] * n[1]) %% 1 >= 0.05) ||
-        ((estimate[2] * n[2]) %% 1 >= 0.05))
-  ) {
-    cli::cli_warn(
-      "Number of successes (i.e. estimate*n) of proportions not integer! The the number of successes was rounded (i.e. round(estimate*n))."
+  if (type %in% c("prop", "propdiff") && any(n < 1 | n != round(n))) {
+    cli::cli_abort(
+      "Sample sizes for proportions must be whole numbers of at least 1.",
+      call = call
     )
   }
 
-  if (type %in% c("pearson", "spearman", "kendall") && any(abs(estimate) >= 1)) {
+  # Distance to the nearest integer: `%% 1` alone would flag floating point
+  # results just below an integer (e.g. 0.29 * 100 = 28.999999999999996)
+  if (
+    type %in% "propdiff" &&
+      any(abs(estimate * n - round(estimate * n)) >= 0.05)
+  ) {
+    cli::cli_warn(
+      "Number of successes (i.e. estimate*n) of proportions not integer! The number of successes was rounded (i.e. round(estimate*n))."
+    )
+  }
+
+  if (
+    type %in% c("pearson", "spearman", "kendall") && any(abs(estimate) >= 1)
+  ) {
     cli::cli_abort(
       "Correlation coefficients must lie strictly between -1 and 1.",
       call = call
@@ -532,6 +567,22 @@ validate_args <- function(
     )
   }
 
+  if (type %in% "var" && !is.null(null_values) && any(null_values <= 0)) {
+    cli::cli_abort(
+      "Null values for variances must be larger than 0.",
+      call = call
+    )
+  }
+
+  if (
+    type %in% "propdiff" && !is.null(null_values) && any(abs(null_values) > 1)
+  ) {
+    cli::cli_abort(
+      "Null values for differences of proportions must lie between -1 and 1.",
+      call = call
+    )
+  }
+
   if (
     (type %in% "pearson" && any(n < 4)) ||
       (type %in% "spearman" && any(n < 4)) ||
@@ -543,15 +594,15 @@ validate_args <- function(
     )
   }
 
-  if (type %in% "spearman" && (any(estimate >= 0.9) || any(n < 10))) {
+  if (type %in% "spearman" && (any(abs(estimate) >= 0.9) || any(n < 10))) {
     cli::cli_warn(
-      "Approximations for Spearman's correlation are only valid for r < 0.9 and n >= 10. Interpret with caution."
+      "Approximations for Spearman's correlation are only valid for |r| < 0.9 and n >= 10. Interpret with caution."
     )
   }
 
-  if (type %in% "kendall" && any(estimate >= 0.8)) {
+  if (type %in% "kendall" && any(abs(estimate) >= 0.8)) {
     cli::cli_warn(
-      "Approximations for Kendall's correlation are only valid for r < 0.8. Interpret with caution."
+      "Approximations for Kendall's correlation are only valid for |r| < 0.8. Interpret with caution."
     )
   }
 

@@ -27,6 +27,7 @@ cdist_location_scale <- function(
   alternative
 ) {
   eps <- 1e-10
+  grid <- prob_grid(n_values, eps = eps)
 
   res_list <- list()
   conf_list <- list()
@@ -35,15 +36,16 @@ cdist_location_scale <- function(
   for (i in seq_along(estimate)) {
     funs <- location_scale_funs(df, i)
 
-    limits <- c(
-      funs$q(eps) * stderr[i] + estimate[i],
-      funs$q(1 - eps) * stderr[i] + estimate[i]
-    )
+    # Map the logit-uniform probability grid through the symmetric quantile
+    # function so heavy-tailed t-distributions (small df) keep dense coverage
+    # around the bulk and smooth log-spaced tails.
+    q_tail <- funs$q(grid$p_tail)
+    z_grid <- ifelse(grid$is_lower, q_tail, -q_tail)
 
     x_calc <- c(
       estimate[i],
       null_values,
-      seq(limits[1], limits[2], length.out = n_values)
+      z_grid * stderr[i] + estimate[i]
     )
 
     z_calc <- (x_calc - estimate[i]) / stderr[i]
@@ -52,7 +54,8 @@ cdist_location_scale <- function(
       x = x_calc,
       cdf = funs$p(z_calc),
       dens = funs$d(z_calc) * (1 / stderr[i]),
-      i = i
+      i = i,
+      p_one = funs$p(-abs(z_calc))
     )
 
     # Confidence intervals
@@ -87,73 +90,17 @@ cdist_location_scale <- function(
     null_values = null_values
   )
 
-  # Point estimators
+  # Point estimators: the distributions are symmetric around the estimate, so
+  # median and mode equal the estimate. The mean of the t-distribution only
+  # exists for df > 1 (df is NULL for the normal distribution).
+  has_mean <- if (is.null(df)) rep(TRUE, length(estimate)) else df > 1
 
-  point_est_frame <- empty_point_est_frame(length(estimate))
-
-  mean_fun <- function(x, estimate, stderr, dens_fun) {
-    x * dens_fun((x - estimate) / stderr) * (1 / stderr)
-  }
-
-  for (i in seq_along(estimate)) {
-    point_est_frame$est_mean[i] <- integrate(
-      mean_fun,
-      lower = -Inf,
-      upper = Inf,
-      estimate = estimate[i],
-      stderr = stderr[i],
-      dens_fun = location_scale_funs(df, i)$d,
-      rel.tol = 1e-10
-    )$value # Mean
-    point_est_frame[i, c("est_median", "est_mode")] <-
-      point_est_median_mode(frames$res_frame, i)
-  }
-
-  list(
-    res_frame = frames$res_frame,
-    conf_frame = frames$conf_frame,
-    counternull_frame = frames$counternull_frame,
-    point_est = point_est_frame
+  point_est_frame <- data.frame(
+    est_mean = ifelse(has_mean, estimate, NA_real_),
+    est_median = estimate,
+    est_mode = estimate,
+    variable = seq_along(estimate)
   )
-}
 
-# Estimates based on the t-distribution
-cdist_t <- function(
-  estimate,
-  stderr,
-  df,
-  n_values,
-  conf_level,
-  null_values,
-  alternative
-) {
-  cdist_location_scale(
-    estimate = estimate,
-    stderr = stderr,
-    df = df,
-    n_values = n_values,
-    conf_level = conf_level,
-    null_values = null_values,
-    alternative = alternative
-  )
-}
-
-# Estimates based on the normal distribution
-cdist_z <- function(
-  estimate,
-  stderr,
-  n_values,
-  conf_level,
-  null_values,
-  alternative
-) {
-  cdist_location_scale(
-    estimate = estimate,
-    stderr = stderr,
-    df = NULL,
-    n_values = n_values,
-    conf_level = conf_level,
-    null_values = null_values,
-    alternative = alternative
-  )
+  c(frames, list(point_est = point_est_frame))
 }

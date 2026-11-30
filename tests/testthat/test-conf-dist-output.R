@@ -54,13 +54,13 @@ test_that("a plot is only returned on request", {
   expect_s3_class(with_plot$plot, "ggplot")
 })
 
-test_that("conf_dist() prints the plot", {
+test_that("conf_dist() prints the plot and returns the results invisibly", {
   skip_on_cran()
 
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
 
-  expect_no_error(conf_dist(
+  expect_invisible(conf_dist(
     estimate = 0.5,
     stderr = 0.2,
     type = "general_z",
@@ -240,4 +240,40 @@ test_that("argument matching works for partial strings", {
     cd(estimate = 0.5, stderr = 0.2, type = "general_z", x_scale = "sqrt"),
     "should be one of"
   )
+})
+
+test_that("probabilities and densities are valid for all regression configurations", {
+  skip_on_cran()
+
+  configs <- regression_configs()
+
+  for (name in names(configs)) {
+    args <- configs[[name]]
+    args$plot <- FALSE
+    args$plot_p_limit <- 0
+    args$n_values <- 200L
+    res <- suppressMessages(suppressWarnings(do.call(conf_dist, args)))
+    rows <- res$res_frame
+
+    expect_true(all(rows$conf_dist >= 0 & rows$conf_dist <= 1, na.rm = TRUE), label = name)
+    expect_true(all(rows$conf_dens >= 0, na.rm = TRUE), label = name)
+    expect_true(all(rows$p_two >= 0 & rows$p_two <= 1, na.rm = TRUE), label = name)
+    expect_false(any(is.nan(rows$s_val)), label = name)
+  }
+})
+
+test_that("p_val cutoff masks values, p_two, p_one and s_val on identical rows", {
+  res <- conf_dist(
+    estimate = 0.5,
+    stderr = 0.2,
+    type = "general_z",
+    n_values = 500L,
+    plot_p_limit = 0.05,
+    plot = FALSE
+  )
+  rows <- res$res_frame
+
+  expect_identical(is.na(rows$p_one), is.na(rows$p_two))
+  expect_identical(is.na(rows$s_val), is.na(rows$p_two))
+  expect_identical(is.na(rows$values), is.na(rows$p_two))
 })

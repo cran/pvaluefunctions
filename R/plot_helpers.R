@@ -2,92 +2,55 @@
 
 # Define new mixed scale: log for p <= interval_low, else linear
 
-magnify_trans_log <- function(
+# With rev = TRUE the transformation is mirrored for an inverted y-axis.
+magnify_trans <- function(
   interval_low = 0.05,
   interval_high = 1,
   reducer = 0.05,
-  reducer2 = 8
+  reducer2 = 8,
+  rev = FALSE
 ) {
-  trans <- Vectorize(function(
-    x,
-    i_low = interval_low,
-    i_high = interval_high,
-    r = reducer,
-    r2 = reducer2
-  ) {
-    if (is.na(x) || (x >= i_low && x <= i_high)) {
-      x
-    } else if (x < i_low && !is.na(x)) {
-      (log10(x / r) / r2 + i_low)
-    } else {
-      log10((x - i_high) / r + i_high) / r2
-    }
-  })
+  sgn <- if (rev) -1 else 1
+  # Keep the upper branch continuous at interval_high for both orientations
+  offset <- interval_high
 
-  inv <- Vectorize(function(
-    x,
-    i_low = interval_low,
-    i_high = interval_high,
-    r = reducer,
-    r2 = reducer2
-  ) {
-    if (is.na(x) || (x >= i_low && x <= i_high)) {
-      x
-    } else if (x < i_low && !is.na(x)) {
-      10^(-(i_low - x) * r2) * r
-    } else {
-      i_high + 10^(x * r2) * r - i_high * r
-    }
-  })
+  # Apply `below` to the elements < interval_low and `above` to the elements
+  # > interval_high; all other elements (and NAs) are left unchanged.
+  piecewise <- function(x, below, above) {
+    low <- which(x < interval_low)
+    high <- which(x > interval_high)
+    x[low] <- below(x[low])
+    x[high] <- above(x[high])
+    x
+  }
+
+  trans <- function(x) {
+    sgn *
+      piecewise(
+        x,
+        function(x) log10(x / reducer) / reducer2 + interval_low,
+        function(x) {
+          log10((x - interval_high) / reducer + interval_high) /
+            reducer2 +
+            offset
+        }
+      )
+  }
+
+  inv <- function(x) {
+    piecewise(
+      sgn * x,
+      function(x) 10^(-(interval_low - x) * reducer2) * reducer,
+      function(x) {
+        interval_high +
+          10^((x - offset) * reducer2) * reducer -
+          interval_high * reducer
+      }
+    )
+  }
 
   scales::new_transform(
-    name = "customlog",
-    transform = trans,
-    inverse = inv,
-    domain = c(1e-16, Inf)
-  )
-}
-
-magnify_trans_log_rev <- function(
-  interval_low = 0.05,
-  interval_high = 1,
-  reducer = 0.05,
-  reducer2 = 8
-) {
-  trans <- Vectorize(function(
-    x,
-    i_low = interval_low,
-    i_high = interval_high,
-    r = reducer,
-    r2 = reducer2
-  ) {
-    -if (is.na(x) || (x >= i_low && x <= i_high)) {
-      x
-    } else if (x < i_low && !is.na(x)) {
-      (log10(x / r) / r2 + i_low)
-    } else {
-      log10((x - i_high) / r + i_high) / r2 + i_high
-    }
-  })
-
-  inv <- Vectorize(function(
-    x,
-    i_low = interval_low,
-    i_high = interval_high,
-    r = reducer,
-    r2 = reducer2
-  ) {
-    if (is.na(x) || (-x >= i_low && -x <= i_high)) {
-      -x
-    } else if (-x < i_low && !is.na(x)) {
-      (10^(-(i_low + x) * r2) * r)
-    } else {
-      i_high + 10^(-r2 * (i_high + x)) * r - i_high * r
-    }
-  })
-
-  scales::new_transform(
-    name = "customlog_rev",
+    name = if (rev) "customlog_rev" else "customlog",
     transform = trans,
     inverse = inv,
     domain = c(1e-16, Inf)
@@ -96,14 +59,14 @@ magnify_trans_log_rev <- function(
 
 # Internal helper: data frame with the positions and labels of the confidence
 # levels that are displayed in the plot.
-make_text_frame <- function(conf_level, alternative, trans) {
+make_text_frame <- function(conf_level, alternative) {
+  # I(0) and I(1) are panel NPC coordinates (left/right edge) that bypass the
+  # x-axis scale transformation, placing labels identically without warnings
+  # on both linear and logarithmic x-axes.
   theor_values <- switch(
     alternative,
-    two_sided = rep(
-      ifelse(trans %in% "exp", 0, -Inf),
-      each = length(conf_level)
-    ),
-    one_sided = rep(Inf, each = length(conf_level))
+    two_sided = I(rep(0, length(conf_level))),
+    one_sided = I(rep(1, length(conf_level)))
   )
 
   p_value <- switch(

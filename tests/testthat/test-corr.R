@@ -42,6 +42,7 @@ test_that("the Fisher z distribution matches the closed form", {
   expect_equal(rows$conf_dist, 1 - pnorm(z))
   expect_equal(rows$p_two, 2 * (1 - pnorm(abs(z))))
   expect_true(all(abs(rows$values) < 1))
+  expect_identical(res$point_est$est_median, 0.5)
 })
 
 test_that("rank correlations have a counternull on Fisher's z scale", {
@@ -73,13 +74,28 @@ test_that("exact Pearson distribution is a proper distribution", {
   rows <- res$res_frame[order(res$res_frame$values), ]
 
   # Density integrates to one and agrees with the distribution function
-  expect_equal(pracma::trapz(rows$values, rows$conf_dens), 1, tolerance = 1e-2)
+  expect_equal(sum(diff(rows$values) * (rows$conf_dens[-1] + rows$conf_dens[-length(rows$conf_dens)]) / 2), 1, tolerance = 1e-2)
   expect_true(all(diff(rows$conf_dist) >= -1e-8))
 
   # Median and mode of the confidence distribution are close to the estimate
   expect_true(abs(res$point_est$est_mode - 0.3) < 0.02)
   expect_true(abs(res$point_est$est_median - 0.3) < 0.02)
   expect_true(abs(res$point_est$est_mean - 0.3) < 0.02)
+})
+
+test_that("exact Pearson p-values are not negative in the extreme tails", {
+  skip_on_cran()
+
+  # The integration error made the cdf slightly larger than 1 close to r = 1,
+  # which gave negative p-values and NaN s-values
+  expect_no_warning(
+    res <- cd(estimate = 0.6, n = 15, type = "pearson", n_values = 500L)
+  )
+  rows <- res$res_frame
+
+  expect_true(all(rows$conf_dist >= 0 & rows$conf_dist <= 1))
+  expect_true(all(rows$p_two >= 0))
+  expect_false(anyNA(rows$s_val))
 })
 
 test_that("exact Pearson confidence limits have the stated coverage", {
@@ -205,4 +221,139 @@ test_that("exact Pearson works for several estimates", {
     conf_level = 0.95
   )
   expect_equal(res$conf_frame$lwr[2], single$conf_frame$lwr, tolerance = 1e-6)
+})
+
+test_that("exact Pearson works for very narrow distributions", {
+  skip_on_cran()
+
+  # integrate() used to miss the narrow peak of the density, so that the
+  # confidence limits could not be found
+  res <- cd(
+    estimate = 0.99,
+    n = 500,
+    type = "pearson",
+    n_values = 300L,
+    conf_level = 0.95,
+    null_values = 0.98
+  )
+  rows <- res$res_frame
+
+  # Fisher's z is accurate for this sample size
+  fisher <- tanh(atanh(0.99) + c(-1, 1) * qnorm(0.975) / sqrt(500 - 3))
+  limits <- c(res$conf_frame$lwr, res$conf_frame$upr)
+  expect_equal(limits, fisher, tolerance = 1e-3)
+  expect_equal(max(rows$conf_dist), 1, tolerance = 1e-4)
+  expect_equal(res$point_est$est_mean, 0.99, tolerance = 1e-3)
+  expect_gt(res$counternull_frame$counternull, 0.99)
+
+  # The default tolerance of uniroot() (about 1e-4) is close to the width of
+  # the distribution and gave limits with tail probabilities of 0.027 and 0.976
+  check <- cd(
+    estimate = 0.99,
+    n = 500,
+    type = "pearson",
+    n_values = 20L,
+    null_values = limits
+  )$res_frame
+  cdf_at_limits <- check$conf_dist[match(limits, check$values)]
+  expect_equal(cdf_at_limits, c(0.025, 0.975), tolerance = 1e-6)
+})
+
+test_that("the mean of the Fisher z distribution is found for narrow distributions", {
+  # integrate() over (-1, 1) used to miss the peak and returned 0
+  res <- cd(estimate = 0.8, n = 1e5, type = "spearman")
+
+  expect_equal(res$point_est$est_mean, 0.8, tolerance = 1e-4)
+})
+
+test_that("exact Pearson handles extreme correlations near +-1 and extreme counternulls", {
+  skip_on_cran()
+
+  # mode_fun() used to fail for |r| > 0.99999 because bounds were hardcoded
+  for (r in c(0.999995, -0.999995)) {
+    expect_no_error(
+      res <- cd(estimate = r, n = 50, type = "pearson", n_values = 40L, conf_level = 0.95)
+    )
+    expect_true(is.finite(res$point_est$est_mode))
+    expect_equal(res$point_est$est_mode, r, tolerance = 1e-5)
+  }
+
+  # Extreme tail counternull for narrow distribution (p ~ 7.3e-15)
+  res_narrow <- cd(
+    estimate = 0.99,
+    n = 500,
+    type = "pearson",
+    n_values = 40L,
+    null_values = 0.98
+  )
+  cn <- res_narrow$counternull_frame$counternull
+  check <- cd(
+    estimate = 0.99,
+    n = 500,
+    type = "pearson",
+    n_values = 20L,
+    null_values = c(0.98, cn)
+  )$res_frame
+  p_null <- check$p_two[match(0.98, check$values)]
+  p_cn <- check$p_two[match(cn, check$values)]
+  expect_equal(p_cn, p_null, tolerance = 1e-6)
+})
+
+test_that("exact Pearson upper tail p-values avoid cancellation and one-sided splits at median", {
+  skip_on_cran()
+
+  # Upper tail at x = 0.90 has p_two ~ 6e-18 (used to cancel to 0 and s_val = Inf)
+  res <- cd(
+    estimate = 0.5,
+    n = 100,
+    type = "pearson",
+    n_values = 40L,
+    null_values = 0.90
+  )
+  row_90 <- res$res_frame[res$res_frame$values == 0.90, ]
+  expect_gt(row_90$p_two, 0)
+  expect_true(is.finite(row_90$s_val))
+
+  # Skewed exact Pearson splits one-sided branches at the median, not estimate
+  res_skew <- cd(
+    estimate = 0.8,
+    n = 5,
+    type = "pearson",
+    alternative = "one_sided",
+    n_values = 100L
+  )
+  med <- res_skew$point_est$est_median
+  rows <- res_skew$res_frame
+  expect_true(all(rows$values[rows$hypothesis == "greater"] < med))
+  expect_true(all(rows$values[rows$hypothesis == "less"] >= med))
+})
+
+test_that("narrow rank correlation grid retains dense coverage around the estimate", {
+  res <- suppressWarnings(conf_dist(
+    estimate = 0.99,
+    n = 50000,
+    type = "spearman",
+    n_values = 1000L,
+    plot = FALSE
+  ))
+  expect_gt(sum(!is.na(res$res_frame$values)), 200L)
+})
+
+# The exact Pearson tests above are skipped on CRAN; this one is fast and
+# keeps the exact distribution covered there
+test_that("exact Pearson results are plausible (also run on CRAN)", {
+  res <- cd(
+    estimate = 0.3,
+    n = 30,
+    type = "pearson",
+    n_values = 40L,
+    conf_level = 0.95,
+    null_values = 0
+  )
+  fisher <- fisher_limits(0.3, 1 / sqrt(27), 0.95)
+
+  expect_equal(res$conf_frame$lwr, fisher$lwr, tolerance = 0.05)
+  expect_equal(res$conf_frame$upr, fisher$upr, tolerance = 0.05)
+  expect_true(all(res$res_frame$p_two >= 0 & res$res_frame$p_two <= 1))
+  expect_gt(res$counternull_frame$counternull, 0.3)
 })

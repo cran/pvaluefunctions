@@ -128,12 +128,32 @@ test_that("the counternull mirrors the null value around the estimate", {
 })
 
 test_that("mean, median and mode of the distribution equal the estimate", {
-  # Median and mode are read off a grid, so use a fine one
-  res <- cd(estimate = est, stderr = se, type = "general_t", df = 20, n_values = 2000L)
+  res <- cd(estimate = est, stderr = se, type = "general_t", df = 20)
 
   expect_equal(res$point_est$est_mean, est)
-  expect_equal(res$point_est$est_median, est, tolerance = 1e-2)
-  expect_equal(res$point_est$est_mode, est, tolerance = 1e-2)
+  expect_equal(res$point_est$est_median, est)
+  expect_equal(res$point_est$est_mode, est)
+
+  res_z <- cd(estimate = est, stderr = se, type = "general_z")
+
+  expect_equal(res_z$point_est$est_mean, est)
+  expect_equal(res_z$point_est$est_median, est)
+  expect_equal(res_z$point_est$est_mode, est)
+})
+
+test_that("point estimates are exact for heavy tails and the mean needs df > 1", {
+  # A coarse grid over the very wide range of a t-distribution with small df
+  # used to give medians far away from the estimate
+  res <- cd(
+    estimate = c(1, 1, 1),
+    stderr = c(1, 1, 1),
+    df = c(0.5, 1, 3),
+    type = "general_t"
+  )
+
+  expect_equal(res$point_est$est_median, c(1, 1, 1))
+  expect_equal(res$point_est$est_mode, c(1, 1, 1))
+  expect_equal(res$point_est$est_mean, c(NA, NA, 1))
 })
 
 test_that("the area under the confidence curve matches the closed form", {
@@ -224,4 +244,55 @@ test_that("default estimate names are the indices", {
   res <- cd(estimate = c(0, 1), stderr = c(1, 1), type = "general_z")
 
   expect_equal(levels(res$res_frame$variable), c("1", "2"))
+})
+
+test_that("the t distribution with infinite df is the normal distribution", {
+  args <- list(estimate = est, stderr = se, conf_level = 0.95, null_values = 0)
+
+  expect_equal(
+    do.call(cd, c(args, type = "general_t", df = Inf)),
+    do.call(cd, c(args, type = "general_z"))
+  )
+})
+
+test_that("extreme tails avoid cancellation in p_two and s_val", {
+  res <- cd(
+    estimate = 0,
+    stderr = 1,
+    type = "general_z",
+    null_values = c(-10, 10)
+  )
+  rows <- res$res_frame[res$res_frame$values %in% c(-10, 10), ]
+
+  expect_equal(rows$p_two, rep(2 * pnorm(-10), 2))
+  expect_equal(rows$s_val, rep(-log2(2 * pnorm(-10)), 2))
+})
+
+test_that("heavy-tailed t distributions keep dense grids and return NA AUCC for df <= 1", {
+  res_df1 <- conf_dist(
+    estimate = 0,
+    stderr = 1,
+    df = 1,
+    type = "general_t",
+    n_values = 1000L,
+    plot = FALSE
+  )
+  expect_gt(sum(!is.na(res_df1$res_frame$values)), 200L)
+  expect_true(is.na(res_df1$aucc_frame$aucc))
+
+  res_df2 <- cd(estimate = 0, stderr = 1, df = 2, type = "general_t", n_values = 2000L)
+  expect_equal(res_df2$aucc_frame$aucc, 2 * sqrt(2), tolerance = 1e-3)
+})
+
+test_that("decreasing transformations keep conf_frame$lwr <= conf_frame$upr", {
+  rse_fun <- function(x) 100 * (1 - exp(x))
+  res <- cd(
+    estimate = log(0.72),
+    stderr = 0.187618,
+    type = "coxreg",
+    conf_level = c(0.95, 0.8),
+    trans = rse_fun
+  )
+
+  expect_true(all(res$conf_frame$lwr <= res$conf_frame$upr))
 })

@@ -3,9 +3,9 @@
 # Internal helper: empty point-estimates data frame for n estimates.
 empty_point_est_frame <- function(n) {
   data.frame(
-    est_mean = rep(NA, n),
-    est_median = rep(NA, n),
-    est_mode = rep(NA, n),
+    est_mean = rep(NA_real_, n),
+    est_median = rep(NA_real_, n),
+    est_mode = rep(NA_real_, n),
     variable = seq_len(n)
   )
 }
@@ -51,16 +51,12 @@ assemble_cdist_frames <- function(
   )
 }
 
-# Internal helper: median and mode point estimates for estimate i.
-point_est_median_mode <- function(res_frame, i) {
+# Internal helper: mode of the confidence density of estimate i on the grid.
+point_est_mode <- function(res_frame, i) {
   values <- res_frame$values[res_frame$variable == i]
-  conf_dist <- res_frame$conf_dist[res_frame$variable == i]
   conf_dens <- res_frame$conf_dens[res_frame$variable == i]
 
-  c(
-    values[which.min(abs(conf_dist[-1] - 0.5)) + 1],
-    values[which.max(conf_dens)]
-  )
+  values[which.max(conf_dens)]
 }
 
 # Internal helper: probabilities of the lower and upper confidence limits, i.e.
@@ -73,17 +69,55 @@ conf_limit_probs <- function(conf_level, alternative) {
   )
 }
 
+# Internal helper: the two-sided confidence level whose limits are the limits
+# of the requested confidence levels. A one-sided level l corresponds to a
+# two-sided interval of level 2 * l - 1.
+two_sided_level <- function(conf_level, alternative) {
+  switch(
+    alternative,
+    two_sided = conf_level,
+    one_sided = 2 * conf_level - 1
+  )
+}
+
+# Internal helper: symmetric logit-uniform probability grid in (eps, 1 - eps).
+# Returns a list with:
+#   is_lower: logical vector, TRUE for points in the lower half (p <= 0.5)
+#   p_tail:   smaller tail probability min(p, 1 - p), avoiding 1 - p cancellation
+# Uniform spacing on the logit scale puts ~33% of grid points in the bulk
+# (p_two >= 0.001) and log-spaces points evenly across every tail decade,
+# keeping plots and trapezoidal AUCC accurate even for heavy-tailed or narrow
+# distributions.
+prob_grid <- function(n_values, eps = 1e-10) {
+  lo <- qlogis(eps)
+  z <- seq(lo, -lo, length.out = n_values)
+
+  list(
+    is_lower = z <= 0,
+    p_tail = plogis(-abs(z))
+  )
+}
+
 # Internal helper: result matrix for estimate i with the columns values,
 # confidence distribution, confidence density, two-sided p-value, one-sided
-# p-value and the index of the estimate.
-cdist_res_matrix <- function(x, cdf, dens, i) {
+# p-value and the index of the estimate. When `p_one` (the smaller tail
+# probability) is supplied directly, extreme tails avoid cancellation from
+# `1 - cdf` or `1 - 2 * abs(cdf - 0.5)`.
+cdist_res_matrix <- function(x, cdf, dens, i, p_one = NULL) {
+  cdf <- pmin(pmax(cdf, 0), 1)
+  if (is.null(p_one)) {
+    p_one <- pmin(cdf, 1 - cdf)
+  }
+  p_one <- pmin(pmax(p_one, 0), 0.5)
+  p_two <- pmin(2 * p_one, 1)
+
   matrix(
     c(
       x,
       cdf,
       dens,
-      1 - 2 * abs(cdf - (1 / 2)),
-      (1 / 2) - abs(cdf - (1 / 2)),
+      p_two,
+      p_one,
       rep(i, length(x))
     ),
     ncol = 6

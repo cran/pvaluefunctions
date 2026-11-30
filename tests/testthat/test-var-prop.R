@@ -60,6 +60,42 @@ test_that("variance point estimates match the closed form", {
   expect_equal(res$point_est$est_median, est * df / qchisq(0.5, df))
 })
 
+test_that("the variance mean is missing for n <= 3", {
+  # The mean of the scaled inverse chi-squared distribution needs df > 2
+  res <- cd(estimate = c(4, 4, 4), n = c(2, 3, 4), type = "var")
+
+  expect_equal(res$point_est$est_mean, c(NA, NA, 4 * 3))
+  # AUCC likewise diverges for n <= 3
+  expect_true(is.na(res$aucc_frame$aucc[1]))
+  expect_true(is.na(res$aucc_frame$aucc[2]))
+  expect_true(is.finite(res$aucc_frame$aucc[3]))
+})
+
+test_that("variance counternulls stay finite for extreme null values", {
+  res <- cd(estimate = 4, n = 20, type = "var", null_values = c(0.1, 1000))
+  cn <- res$counternull_frame$counternull
+
+  expect_true(all(is.finite(cn) & cn > 0))
+  # Check tail probability equality on the log scale
+  df <- 19
+  expect_equal(
+    pchisq(df * 4 / 0.1, df, lower.tail = FALSE, log.p = TRUE),
+    pchisq(df * 4 / cn[1], df, lower.tail = TRUE, log.p = TRUE),
+    tolerance = 1e-8
+  )
+  expect_equal(
+    pchisq(df * 4 / 1000, df, lower.tail = TRUE, log.p = TRUE),
+    pchisq(df * 4 / cn[2], df, lower.tail = FALSE, log.p = TRUE),
+    tolerance = 1e-8
+  )
+})
+
+test_that("small-sample variance distributions keep dense grid coverage", {
+  res <- conf_dist(estimate = 4, n = 2, type = "var", n_values = 1000L, plot = FALSE)
+
+  expect_gt(sum(!is.na(res$res_frame$values)), 200L)
+})
+
 #-------------------------------------------------------------------------------
 # Proportions
 #-------------------------------------------------------------------------------
@@ -96,6 +132,11 @@ test_that("proportion distribution is centred on the estimate", {
   expect_true(all(rows$values > 0 & rows$values < 1))
   expect_true(all(res$counternull_frame$counternull < 0.3))
   expect_equal(nrow(res$aucc_frame), 1)
+  expect_identical(res$point_est$est_median, 0.3)
+
+  # The counternull has the z-score of the null value with opposite sign
+  z_score <- function(x) sqrt(50) * (x - 0.3) / sqrt(x * (1 - x))
+  expect_equal(z_score(res$counternull_frame$counternull), -z_score(0.5))
 })
 
 test_that("wilson_cicc() equals prop.test() with continuity correction", {
@@ -112,7 +153,7 @@ test_that("wilson_cicc() equals prop.test() with continuity correction", {
         )$conf.int[1:2]
 
         expect_equal(
-          wilson_cicc(successes / n, n, level, "two_sided"),
+          wilson_cicc(successes / n, n, level),
           expected,
           tolerance = 1e-8,
           label = paste("successes", successes, "n", n, "level", level)
@@ -125,7 +166,7 @@ test_that("wilson_cicc() equals prop.test() with continuity correction", {
 test_that("wilson_ci() equals prop.test() without continuity correction", {
   expected <- stats::prop.test(7, 31, conf.level = 0.9, correct = FALSE)$conf.int[1:2]
 
-  expect_equal(wilson_ci(7 / 31, 31, 0.9, "two_sided"), expected)
+  expect_equal(wilson_ci(7 / 31, 31, 0.9), expected)
 })
 
 #-------------------------------------------------------------------------------
@@ -135,12 +176,12 @@ test_that("wilson_ci() equals prop.test() without continuity correction", {
 test_that("wilson_cicc_diff() follows Newcombe's method 10", {
   for (level in c(0.8, 0.95, 0.99)) {
     expect_equal(
-      wilson_cicc_diff(c(56 / 70, 48 / 80), c(70, 80), level, "two_sided"),
+      wilson_cicc_diff(c(56 / 70, 48 / 80), c(70, 80), level),
       newcombe_cc(56, 70, 48, 80, level),
       tolerance = 1e-8
     )
     expect_equal(
-      wilson_cicc_diff(c(5 / 20, 12 / 30), c(20, 30), level, "two_sided"),
+      wilson_cicc_diff(c(5 / 20, 12 / 30), c(20, 30), level),
       newcombe_cc(5, 20, 12, 30, level),
       tolerance = 1e-8
     )
@@ -204,7 +245,7 @@ test_that("the counternull of a difference of proportions is found", {
     estimate = estimate,
     n = n,
     type = "propdiff",
-    null_values = c(-0.1, 0.05, 0.3, 5),
+    null_values = c(-0.1, 0.05, 0.3, 1),
     n_values = 100L
   )
   counternull <- res$counternull_frame
@@ -233,4 +274,107 @@ test_that("the counternull of a difference of proportions is found", {
       tolerance = 1e-2
     )
   }
+})
+
+test_that("null values in the gap of a difference of proportions have no counternull", {
+  # The continuity correction leaves a gap around the estimated difference
+  # (-0.1) in which uniroot() used to fail
+  estimate <- c(0.3, 0.4)
+  n <- c(10, 10)
+  gap <- wilson_cicc_diff(estimate, n, 1e-15)
+  null_values <- c(gap[1] + 0.01, estimate[1] - estimate[2], gap[2] - 0.01)
+
+  res <- cd(estimate = estimate, n = n, type = "propdiff", null_values = null_values)
+
+  expect_equal(res$counternull_frame$counternull, rep(NA_real_, 3))
+})
+
+test_that("the confidence density of a proportion matches the closed form", {
+  # Wilson's score: z(x) = sqrt(n) * (x - p) / sqrt(x * (1 - x))
+  p <- 0.3
+  n <- 40
+  res <- cd(estimate = p, n = n, type = "prop")
+  rows <- res$res_frame
+  x <- rows$values
+  z <- sqrt(n) * (x - p) / sqrt(x * (1 - x))
+  dz <- sqrt(n) * (x + p - 2 * p * x) / (2 * (x * (1 - x))^1.5)
+
+  expect_equal(rows$conf_dist, pnorm(z))
+  expect_equal(rows$conf_dens, dnorm(z) * dz)
+  # The density integrates to 1
+  expect_equal(trapz_sorted(x, rows$conf_dens), 1, tolerance = 1e-3)
+})
+
+test_that("the mean of a proportion is found for narrow distributions", {
+  # integrate() over (0, 1) used to miss the peak and returned 0
+  res <- cd(estimate = 0.3, n = 1e6, type = "prop")
+
+  expect_equal(res$point_est$est_mean, 0.3, tolerance = 1e-5)
+})
+
+test_that("proportions of 0 and 1 give valid results", {
+  # The z-score was 0 / 0 at the estimate, which gave NaN p-values
+  for (successes in c(0, 20)) {
+    res <- cd(
+      estimate = successes / 20,
+      n = 20,
+      type = "prop",
+      conf_level = 0.95,
+      null_values = 0.5
+    )
+    rows <- res$res_frame
+
+    expect_false(anyNA(rows$conf_dist))
+    expect_false(anyNA(rows$p_two))
+    expect_false(anyNA(rows$s_val))
+    expect_true(all(rows$p_two >= 0 & rows$p_two <= 1))
+    expect_equal(max(rows$p_two), 1)
+
+    wilson <- stats::prop.test(successes, 20, correct = FALSE)$conf.int[1:2]
+    expect_equal(c(res$conf_frame$lwr, res$conf_frame$upr), wilson)
+    # Boundary estimates have strictly monotonic p-value curves (no counternull)
+    expect_true(is.na(res$counternull_frame$counternull))
+  }
+
+  # The distributions for 0 and 1 are mirror images
+  mean_0 <- cd(estimate = 0, n = 20, type = "prop")$point_est$est_mean
+  mean_1 <- cd(estimate = 1, n = 20, type = "prop")$point_est$est_mean
+  expect_equal(mean_0, 1 - mean_1)
+  expect_gt(mean_0, 0)
+})
+
+test_that("wilson_cicc() handles 0 and n successes without warnings", {
+  # The square root of a negative number was taken (and silently dropped)
+  for (successes in c(0, 20)) {
+    expected <- stats::prop.test(successes, 20, correct = TRUE)$conf.int[1:2]
+
+    expect_no_warning(limits <- wilson_cicc(successes / 20, 20, 0.95))
+    expect_equal(limits, expected, tolerance = 1e-8)
+  }
+})
+
+test_that("differences of proportions of 0 and 1 give no warnings", {
+  for (estimate in list(c(0, 0), c(0, 1), c(1, 1))) {
+    expect_no_warning(
+      cd(
+        estimate = estimate,
+        n = c(20, 20),
+        type = "propdiff",
+        conf_level = 0.95,
+        null_values = 0
+      )
+    )
+  }
+
+  # Boundary difference (1 - 0 = 1) has a degenerate upper branch: no counternull
+  res_bnd <- cd(estimate = c(1, 0), n = c(10, 10), type = "propdiff", null_values = 0.5)
+  expect_true(is.na(res_bnd$counternull_frame$counternull))
+
+  # Symmetric difference with null inside continuity-correction gap splits AUCC 50/50
+  res_sym <- cd(estimate = c(0.5, 0.5), n = c(10, 10), type = "propdiff", null_values = 0)
+  expect_equal(res_sym$aucc_frame$p_above_null, 0.5, tolerance = 1e-12)
+
+  # Minimum n_values = 2 still spans full curve
+  res_min <- cd(estimate = c(0.4, 0.3), n = c(60, 60), type = "propdiff", n_values = 2L, null_values = 0)
+  expect_true(is.finite(res_min$counternull_frame$counternull))
 })
